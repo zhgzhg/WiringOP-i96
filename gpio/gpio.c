@@ -766,6 +766,11 @@ static void doReset (char *progName)
 
       if (wpiPinToGpio (pin) == 6 && access ("/dev/spidev0.0", F_OK) == 0)
 	continue ;
+
+// The LEDs are not on the header, and as inputs they would stay dark
+
+      if (pin >= 32 && pin <= 35)
+	continue ;
 #endif
 
       digitalWrite    (pin, LOW) ;

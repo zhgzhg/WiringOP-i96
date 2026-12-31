@@ -42,6 +42,14 @@ All signals have 2.8 V. Do not connect 3.3 V or 5 V outputs to them. Pins 1 and 
 |    |     | 5 V | 37 | 38 | not connected | | |
 |    |     | GND | 39 | 40 | GND | | |
 
+The three green LEDs on the board have numbers too, 30 plus the number in their name. Soft PWM can dim them:
+
+| LED | wPi | GPIO |
+|-----|----:|------|
+| LED2 | 32 | 126 (C30) |
+| LED3 | 33 | 125 (C29) |
+| LED5 | 35 | 101 (C5) |
+
 - **Pins 11 and 13 belong to the Bluetooth chip.** The chip drives pin 13, so never make it an output. With pin 23 at 1, the serial port cannot send to the chip, so Bluetooth stops.
 - `pinMode()` switches a pin to GPIO, also when SPI, I2C or a serial port uses it. That device then does not work until the next start. `gpio readall` shows the pins of such devices as `ALT0`.
 - Pins 24 and 28 to 34 have a power supply of their own. Without it they always read 0. Both kernels switch it on at the start.
@@ -52,7 +60,7 @@ All signals have 2.8 V. Do not connect 3.3 V or 5 V outputs to them. Pins 1 and 
 |---|---|
 | Read, write, `digitalWriteByte()` | all 30 GPIO pins, 0.25 microseconds for one write |
 | `wiringPiISR()`, `gpio wfi` | Pins 26 and 27 have interrupts. Pins 8, 10, 12, 14, 15, 17, 19 and 21 have them too, if SPI and I2C are not in use. The library reads all other pins every millisecond and misses shorter pulses. |
-| Soft PWM, soft tone | on all GPIO pins |
+| Soft PWM, soft tone | on all GPIO pins, soft PWM also on the LEDs |
 | SPI | `wiringPiSPISetup(0, speed)` with Linux 6.18, on `/dev/spidev0.0`. With Linux 3.10 the library opens `/dev/spidev1.0`, but in a test no signal reached the pins. |
 | I2C | `wiringPiI2CSetup()` uses I2C2 (pins 15 and 17), `/dev/i2c-1`. I2C3 (pins 19 and 21) is `/dev/i2c-2`, for `wiringPiI2CSetupInterface()`. With Linux 3.10, `gpio i2cdetect` lists 30 to 37 and 50 to 5f even if nothing is connected. |
 | Devices on SPI, I2C or GPIO | as with the original library, for example `sr595Setup()` or `mcp23017Setup()` |

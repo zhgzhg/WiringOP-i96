@@ -288,6 +288,33 @@ void bPlusReadall (void)
 }
 
 
+#ifdef CONFIG_ORANGEPI_I96
+/*
+ * i96Leds:
+ *	The LEDs of the i96 have no position on the header, so they get a
+ *	table of their own. It does not depend on -g or -1.
+ */
+
+extern int OrangePi_digitalRead(int pin);
+extern int OrangePi_digitalModeRead(int pin);
+
+static void i96Leds (void)
+{
+	static const int leds[] = { 2, 3, 5 };
+	unsigned int i;
+
+	printf(" | GPIO | wPi  |   Name   | Mode | V |\n");
+	printf(" +------+------+----------+------+---+\n");
+	for (i = 0; i < sizeof(leds) / sizeof(leds[0]); ++i) {
+		int gpioPin = wpiPinToGpio(30 + leds[i]);
+
+		printf(" | %3d  | %3d  |     LED%d | %4s | %d |\n", gpioPin, 30 + leds[i], leds[i],
+		       alts[OrangePi_digitalModeRead(gpioPin) ? 0 : 1], OrangePi_digitalRead(gpioPin));
+	}
+	printf(" +------+------+----------+------+---+\n");
+}
+#endif
+
 /*
  * Display WiringPi layer.
  */
@@ -306,8 +333,12 @@ void doReadall (void)
 		abReadall(model, rev);
 	else if (model == PI_MODEL_CM)
 		cmReadall();
-	else if (model == PI_MODEL_ORANGEPI)
+	else if (model == PI_MODEL_ORANGEPI) {
 		OrangePiReadAll();
+#ifdef CONFIG_ORANGEPI_I96
+		i96Leds();
+#endif
+	}
 	else
 		printf ("Oops - unable to determine board type... model: %d\n", model);
 }
