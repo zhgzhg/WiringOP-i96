@@ -935,6 +935,35 @@ int OrangePi_isGpio(int pin)
 }
 #endif
 
+#if defined (CONFIG_ORANGEPI_2G_IOT) || defined (CONFIG_ORANGEPI_I96)
+/*
+ * Kernels with a device tree name the SoC there, and only "Generic DT based
+ * system" in /proc/cpuinfo. The file is a list of strings with a 0 after each.
+ */
+static int isRdaDeviceTree(void)
+{
+	static const char soc[] = "rda,8810pl";
+	char buf[256];
+	char *entry;
+	ssize_t len;
+	int fd;
+
+	if ((fd = open("/proc/device-tree/compatible", O_RDONLY | O_CLOEXEC)) < 0)
+		return 0;
+	len = read(fd, buf, sizeof(buf) - 1);
+	close(fd);
+	if (len <= 0)
+		return 0;
+	buf[len] = 0;
+
+	for (entry = buf; entry < buf + len; entry += strlen(entry) + 1)
+		if (strcmp(entry, soc) == 0)
+			return 1;
+
+	return 0;
+}
+#endif
+
 /*
  * Probe OrangePi Platform.
  */
@@ -961,6 +990,11 @@ int isOrangePi(void)
 #else
 	/* Non-support */
 	char *OrangePi_string = "none";
+#endif
+
+#if defined (CONFIG_ORANGEPI_2G_IOT) || defined (CONFIG_ORANGEPI_I96)
+	if (isRdaDeviceTree())
+		return 1;
 #endif
 
 	if ((cpuFd = fopen("/proc/cpuinfo", "r")) == NULL)
