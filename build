@@ -4,14 +4,14 @@
 if [ `id -u` -eq 0 ];then  
 	echo "Build WiringPi on OrangePi"  
 else	
-	echo "Please use root: sudo ./build OrangePi_2G-IOT"
-	exit 0	
+	echo "Please use root: sudo ./build OrangePi_i96"
+	exit 1
 fi 
 
-if [ -z $1 -o ! $1 == "clean" ]; then
-	echo "Please specify platfrom: sudo ./build OrangePi_2G-IOT"
+if [ -z "$1" ]; then
+	echo "Please specify platform: sudo ./build OrangePi_i96"
 	echo "More information please refer README.md"
-	exit 0
+	exit 1
 fi
 
 check_make_ok() {

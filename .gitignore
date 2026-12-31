@@ -4,3 +4,4 @@ libwiringPi.so.2.0
 /test/
 *.*~
 *.swp
+/gpio/gpio

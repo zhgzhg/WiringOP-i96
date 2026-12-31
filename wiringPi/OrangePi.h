@@ -99,7 +99,7 @@ extern int physToWpiOrangePi[64];
 extern volatile uint32_t *OrangePi_gpio;
 extern volatile uint32_t *OrangePi_gpioC;
 #if defined (CONFIG_ORANGEPI_2G_IOT) || defined (CONFIG_ORANGEPI_I96)
-volatile struct rda_config_regs *OrangePi_cfg_regs;
+extern volatile struct rda_config_regs *OrangePi_cfg_regs;
 #endif
 
 extern unsigned int readR(unsigned int addr);
