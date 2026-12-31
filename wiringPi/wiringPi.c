@@ -1652,47 +1652,177 @@ void digitalWriteByte (int value)
  *********************************************************************************
  */
 
+static int waitForGpio (int gpioPin, int mS)
+{
+	struct pollfd polls;
+	char c;
+	int x;
+
+	if (sysFds[gpioPin] == -1)
+		return -2;
+
+	polls.fd     = sysFds[gpioPin];
+	polls.events = POLLPRI | POLLERR;	// Urgent data!
+
+	x = poll(&polls, 1, mS);
+
+	/* Reading the value clears the interrupt */
+	if (x > 0 && pread(sysFds[gpioPin], &c, 1, 0) != 1)
+		return -1;
+
+	return x;
+}
+
 int waitForInterrupt (int pin, int mS)
 {
-  int fd, x ;
-  uint8_t c ;
-  struct pollfd polls ;
-  int ret;
+	int gpioPin = boardPinToGpio(pin);
 
-
-  if ((fd = sysFds [pin]) == -1)
-    return -2 ;
-
-// Setup poll structure
-
-  polls.fd     = fd ;
-  polls.events = POLLPRI ;	// Urgent data!
-
-// Wait for it ...
-
-  x = poll (&polls, 1, mS) ;
-
-// Do a dummy read to clear the interrupt
-//	A one character read appars to be enough.
-
-  ret = read (fd, &c, 1) ;
-  if (ret < 0)
-	  return -1;
-
-  return x ;
+	return gpioPin < 0 ? -2 : waitForGpio(gpioPin, mS);
 }
 
 /*
  * wiringPiISR:
- *	Pi Specific.
  *	Take the details and create an interrupt handler that will do a call-
  *	back to the user supplied function.
+ *
+ *	Not every GPIO has an interrupt, on the i96 only pins 26 and 27 (and
+ *	8, 10, 12, 14, 15, 17, 19 and 21, when SPI and I2C do not use them). The
+ *	others are read every millisecond instead, so a shorter pulse can get
+ *	lost there.
  *********************************************************************************
  */
 
+static void (*isrFunctions [MAX_GPIO]) (void) ;
+static int    isrEdges     [MAX_GPIO] ;	// Only for GPIOs without interrupt
+static int    isrLevels    [MAX_GPIO] ;
+static char   isrRunning   [MAX_GPIO] ;
+
+static int readGpio (int gpioPin)
+{
+	char c = '0';
+
+	if (wiringPiMode != WPI_MODE_GPIO_SYS)
+		return OrangePi_digitalRead(gpioPin);
+
+	return pread(sysFds[gpioPin], &c, 1, 0) == 1 && c != '0';
+}
+
+static void *interruptHandler (void *arg)
+{
+	int gpioPin = (int)(intptr_t)arg;
+
+	(void)piHiPri(55);	// Only effective if we run as root
+
+	for (;;) {
+		if (waitForGpio(gpioPin, -1) > 0)
+			isrFunctions[gpioPin]();
+		else if (errno != EINTR)
+			break;
+	}
+
+	isrRunning[gpioPin] = FALSE;	// The GPIO is not exported any more
+	return NULL;
+}
+
+static void *pollingHandler (void *arg)
+{
+	int gpioPin = (int)(intptr_t)arg;
+	int level;
+
+	(void)piHiPri(55);
+
+	for (;;) {
+		delayMicroseconds(1000);
+		level = readGpio(gpioPin);
+		if (level == isrLevels[gpioPin])
+			continue;
+
+		isrLevels[gpioPin] = level;
+		if (isrEdges[gpioPin] & (level ? INT_EDGE_RISING : INT_EDGE_FALLING))
+			isrFunctions[gpioPin]();
+	}
+
+	return NULL;
+}
+
+static int sysfsWrite (const char *file, const char *text)
+{
+	int fd, result, tries;
+
+	/* udev sets the permissions of a new file, which takes a moment */
+	for (tries = 0; (fd = open(file, O_WRONLY | O_CLOEXEC)) < 0; ++tries) {
+		if (errno != EACCES || tries == 50)
+			return -1;
+		delay(10);
+	}
+
+	result = write(fd, text, strlen(text)) < 0 ? errno : 0;
+	close(fd);
+	errno = result;
+	return result ? -1 : 0;
+}
+
 int wiringPiISR (int pin, int mode, void (*function)(void))
 {
-  return 0 ;
+	static const char *edges [] = { "none", "falling", "rising", "both" };
+	int gpioPin = boardPinToGpio(pin);
+	int hasInterrupt = TRUE;
+	char fName [64], c;
+	pthread_t thread;
+
+	if (gpioPin < 0 || gpioPin >= MAX_GPIO || mode < INT_EDGE_SETUP || mode > INT_EDGE_BOTH)
+		return wiringPiFailure(WPI_FATAL, "wiringPiISR: there is no pin %d or mode %d\n", pin, mode);
+
+	/* With INT_EDGE_SETUP, "gpio edge" or the program has done this already */
+	if (mode != INT_EDGE_SETUP) {
+		sprintf(fName, "/sys/class/gpio/gpio%d", gpioPin);
+		if (access(fName, F_OK) != 0) {
+			char number [16];
+
+			sprintf(number, "%d", gpioPin);
+			if (sysfsWrite("/sys/class/gpio/export", number) < 0)
+				return wiringPiFailure(WPI_FATAL, "wiringPiISR: cannot use pin %d (GPIO %d), maybe a device has it: %s\n",
+						       pin, gpioPin, strerror(errno));
+		}
+
+		sprintf(fName, "/sys/class/gpio/gpio%d/direction", gpioPin);
+		if (sysfsWrite(fName, "in") < 0)
+			return wiringPiFailure(WPI_FATAL, "wiringPiISR: cannot make pin %d an input: %s\n", pin, strerror(errno));
+
+		/* Older kernels do not switch the function of the pin themselves */
+		if (wiringPiMode != WPI_MODE_GPIO_SYS)
+			OrangePi_set_gpio_mode(gpioPin, INPUT);
+
+		sprintf(fName, "/sys/class/gpio/gpio%d/edge", gpioPin);
+		hasInterrupt = sysfsWrite(fName, edges[mode]) == 0;
+	}
+
+	if (sysFds[gpioPin] == -1) {
+		sprintf(fName, "/sys/class/gpio/gpio%d/value", gpioPin);
+		if ((sysFds[gpioPin] = open(fName, O_RDWR | O_CLOEXEC)) < 0)
+			return wiringPiFailure(WPI_FATAL, "wiringPiISR: cannot open %s: %s\n", fName, strerror(errno));
+	}
+
+	/* Forget what happened before */
+	if (pread(sysFds[gpioPin], &c, 1, 0) != 1)
+		return wiringPiFailure(WPI_FATAL, "wiringPiISR: cannot read pin %d: %s\n", pin, strerror(errno));
+
+	isrFunctions[gpioPin] = function;
+	isrEdges[gpioPin] = mode;
+	if (isrRunning[gpioPin])
+		return 0;
+
+	isrLevels[gpioPin] = readGpio(gpioPin);
+	if (wiringPiDebug)
+		printf("wiringPi: pin %d (GPIO %d) %s\n", pin, gpioPin,
+		       hasInterrupt ? "has an interrupt" : "is read every millisecond");
+
+	if (pthread_create(&thread, NULL, hasInterrupt ? interruptHandler : pollingHandler, (void *)(intptr_t)gpioPin) != 0)
+		return wiringPiFailure(WPI_FATAL, "wiringPiISR: cannot start a thread: %s\n", strerror(errno));
+
+	pthread_detach(thread);
+	isrRunning[gpioPin] = TRUE;
+	return 0;
 }
 
 
