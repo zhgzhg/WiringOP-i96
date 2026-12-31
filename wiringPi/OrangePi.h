@@ -20,7 +20,20 @@
 #define GPIOD_BASE                         0x20932000
 #define GPIO_NUM                           (0x80)
 #define GPIO_BIT(x)                        (1U << (x))
-#define GPIO_IS_GROUP_C(pin)			   ((pin >> 5U) == 2)
+
+/*
+ * GPIO number = bank * 32 + line. On the i96 the banks have the order of the
+ * kernel, so that these are also the numbers of /sys/class/gpio.
+ */
+#define RDA_BANK_A                         0
+#define RDA_BANK_B                         1
+#ifdef CONFIG_ORANGEPI_I96
+#define RDA_BANK_D                         2
+#define RDA_BANK_C                         3
+#else
+#define RDA_BANK_C                         2
+#define RDA_BANK_D                         3
+#endif
 
 #define OEN_VAL_REGISTER                   (0x00)
 #define OEN_SET_OUT_REGISTER               (0x04)
@@ -112,6 +125,7 @@ extern void writeR(unsigned int val, unsigned int addr);
 extern int OrangePi_digitalWrite(int pin, int value);
 extern int OrangePi_digitalRead(int pin);
 extern int OrangePi_digitalModeRead(int pin);
+extern int OrangePi_isGpio(int pin);
 
 #ifdef CONFIG_ORANGEPI
 extern const char *piModelNames[6];
