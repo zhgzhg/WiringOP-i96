@@ -32,7 +32,7 @@
 #include "wiringPi.h"
 #include "softTone.h"
 
-#define	MAX_PINS	64
+#define	MAX_PINS	1024	// Extensions and GPIO numbers are above 63
 
 #define	PULSE_TIME	100
 
@@ -90,7 +90,7 @@ static PI_THREAD (softToneThread)
 
 void softToneWrite (int pin, int freq)
 {
-  pin &= 63 ;
+  pin &= (MAX_PINS - 1) ;
 
   /**/ if (freq < 0)
     freq = 0 ;

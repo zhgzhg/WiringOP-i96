@@ -258,7 +258,9 @@ int wiringPiReturnCodes = FALSE;
  * sysFds:
  * Map a file descriptor from the /sys/class/gpio/gpioX/value
  */
-static int sysFds [300] =
+#define	MAX_GPIO	512
+
+static int sysFds [MAX_GPIO] =
 {
 	-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
 	-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
@@ -481,17 +483,50 @@ static uint8_t gpioToClkDiv[] =
 static int *physToPin;
 
 
-static int syspin[64] =
-{
-	-1, -1, 2, 3, 4, 5, 6, 7,   //GPIO0,1 used to I2C
-	8, 9, 10, 11, 12,13, 14, 15,
-	16, 17, 18, 19, 20, 21, 22, 23,
-	24, 25, 26, 27, -1, -1, -1, -1,
-	-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
-	-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
-};
-
 static int version=0;
+
+/*
+ * onBoard:
+ *	Whether a pin number belongs to the board, and not to an extension
+ *	that was added with wiringPiNewNode().
+ */
+
+static int onBoard (int pin)
+{
+	if (wiringPiMode == WPI_MODE_GPIO || wiringPiMode == WPI_MODE_GPIO_SYS)
+		return pin < GPIO_NUM;
+
+	return pin < 64;
+}
+
+/*
+ * boardPinToGpio:
+ *	Translate a pin number of the current mode into a GPIO number.
+ *	Returns -1 if there is no such pin.
+ */
+
+static int boardPinToGpio (int pin)
+{
+	if (pin < 0 || !onBoard(pin))
+		return -1;
+
+	switch (wiringPiMode) {
+	case WPI_MODE_PINS:
+		return pinToGpio[pin];
+	case WPI_MODE_PHYS:
+		return physToGpio[pin];
+	case WPI_MODE_GPIO:
+	case WPI_MODE_GPIO_SYS:
+		return pin;
+	default:
+		return -1;
+	}
+}
+
+static void badPin (const char *function, int pin)
+{
+	fprintf(stderr, "%s: there is no pin %d\n", function, pin);
+}
 
 /*
  * wiringPiFailure:
@@ -846,16 +881,14 @@ int getAlt(int pin)
 	int soc_pin;
 
 #if defined (CONFIG_ORANGEPI_2G_IOT) || defined (CONFIG_ORANGEPI_I96)    		
-	if (wiringPiMode == WPI_MODE_PINS)
-		soc_pin = pinToGpio[pin];
-	else if (wiringPiMode == WPI_MODE_PHYS)
-		soc_pin = physToGpio[pin];
-	else if (wiringPiMode == WPI_MODE_GPIO)
-		soc_pin = pin;
-	else
+	soc_pin = boardPinToGpio(pin);
+	if (soc_pin < 0 || wiringPiMode == WPI_MODE_GPIO_SYS)
 		return -1;
 
-	//printf("|i: %d, r: %d, v: %x, m: %x|", ipin, rpin, *gpio, (mask >> rpin));
+	/* The pin has its special function: that is ALT0 of a Raspberry Pi */
+	if (!OrangePi_isGpio(soc_pin))
+		return 4;
+
 	// 0 : output, 1 : input -> 0 : "in", 1: "out"
 	return OrangePi_digitalModeRead(soc_pin) ? 0 : 1;
 #else	
@@ -1018,7 +1051,6 @@ void gpioClockSet (int pin, int freq)
 
 struct wiringPiNodeStruct *wiringPiFindNode (int pin)
 {
-	if (ORANGEPI == version) return NULL;
   struct wiringPiNodeStruct *node = wiringPiNodes ;
 
   while (node != NULL)
@@ -1047,7 +1079,6 @@ static void analogWriteDummy         (struct wiringPiNodeStruct *node, int pin, 
 
 struct wiringPiNodeStruct *wiringPiNewNode (int pinBase, int numPins)
 {
-	if (ORANGEPI == version) return NULL;
   int    pin ;
   struct wiringPiNodeStruct *node ;
 
@@ -1055,6 +1086,11 @@ struct wiringPiNodeStruct *wiringPiNewNode (int pinBase, int numPins)
 
   if (pinBase < 64)
     (void)wiringPiFailure (WPI_FATAL, "wiringPiNewNode: pinBase of %d is < 64\n", pinBase) ;
+
+// The GPIO numbers of the board can be higher than that
+
+  if (onBoard (pinBase))
+    (void)wiringPiFailure (WPI_FATAL, "wiringPiNewNode: pinBase of %d is < %d\n", pinBase, GPIO_NUM) ;
 
 // Check all pins in-case there is overlap:
 
@@ -1146,33 +1182,36 @@ void pinMode(int pin, int mode)
     struct wiringPiNodeStruct *node = wiringPiNodes;
     int origPin = pin;
 	
-    if (ORANGEPI == version ) {
-		if (pin < GPIO_NUM)
-		{
-			if (wiringPiMode == WPI_MODE_PINS)
-				pin = pinToGpio[pin];
-			else if (wiringPiMode == WPI_MODE_PHYS)
-				pin = physToGpio[pin];
-
-			if (pin < 0) {
-				printf("[%s:L%d] the pin:%d is invaild,please check it over!\n",
-					__func__, __LINE__, pin);
-				return;
-			}
-
-			if (mode == INPUT || mode == OUTPUT)
-				OrangePi_set_gpio_mode(pin, mode);
-			else
-				printf("[%s:L%d] invalid mode %d!\n",
-					__func__, __LINE__, mode);
+	if (ORANGEPI == version) {
+		if (!onBoard(pin)) {
+			if ((node = wiringPiFindNode(pin)) != NULL)
+				node->pinMode(node, pin, mode);
+			return;
 		}
+
+		if (wiringPiMode == WPI_MODE_GPIO_SYS)
+			return;
+
+		if ((pin = boardPinToGpio(pin)) < 0) {
+			badPin(__func__, origPin);
+			return;
+		}
+
+		softPwmStop(origPin);
+		softToneStop(origPin);
+
+		if (mode == INPUT || mode == OUTPUT)
+			OrangePi_set_gpio_mode(pin, mode);
+		else if (mode == SOFT_PWM_OUTPUT)
+			softPwmCreate(origPin, 0, 100);
+		else if (mode == SOFT_TONE_OUTPUT)
+			softToneCreate(origPin);
 		else
-		{
-			printf("[%s:L%d] the pin:%d is invaild,please check it over!\n",
-				__func__, __LINE__, pin);
-		}
-    }
- 
+			fprintf(stderr, "%s: pin %d has no mode %d\n",
+				__func__, origPin, mode);
+		return;
+	}
+
 	if ((pin & PI_GPIO_MASK) == 0) {
 		if (wiringPiMode == WPI_MODE_PINS)
 			pin = pinToGpio[pin];
@@ -1236,8 +1275,14 @@ void pinMode(int pin, int mode)
 
 void pullUpDnControl (int pin, int pud)
 {
-	if (ORANGEPI == version) return;
   struct wiringPiNodeStruct *node = wiringPiNodes ;
+
+	/* The pins of the board have no resistors that can be switched */
+	if (ORANGEPI == version) {
+		if (!onBoard(pin) && (node = wiringPiFindNode(pin)) != NULL)
+			node->pullUpDnControl(node, pin, pud);
+		return;
+	}
 	
 /*add for BananaPro by LeMaker team*/
 if(BPRVER == version)
@@ -1291,45 +1336,28 @@ int digitalRead(int pin)
 	struct wiringPiNodeStruct *node = wiringPiNodes;
 
 	if (ORANGEPI == version) {
-		if (pin < GPIO_NUM) {
-			if (wiringPiMode == WPI_MODE_GPIO_SYS) {
-				if(pin==0)
-					return 0;
-				if(syspin[pin]==-1)
-					return 0;
-				if (sysFds[pin] == -1) {
-					if (wiringPiDebug)
-						printf("pin %d sysFds -1.%s,%d\n", pin , __func__, __LINE__);
-						return LOW;
-				}
-				if (wiringPiDebug)
-					printf("pin %d :%d.%s,%d\n", pin ,sysFds[pin], __func__, __LINE__);
-					lseek(sysFds[pin], 0L, SEEK_SET);
-					ret = read(sysFds [pin], &c, 1);
-					if (ret < 0)
-						return -1;
-				return (c == '0') ? LOW : HIGH;
-			} 
-			else if (wiringPiMode == WPI_MODE_PINS)
-				pin = pinToGpio[pin];
-			else if (wiringPiMode == WPI_MODE_PHYS)
-				pin = physToGpio[pin];
-			else if (wiringPiMode == WPI_MODE_GPIO)
-				;
-			else
-				return -1;
-			if (pin == -1) {
-				printf("[%s %d]Pin %d is invalid, please check it over!\n", __func__, __LINE__, pin);
-				return -1;
-			}
-			/* Basic digital Read */
-			return OrangePi_digitalRead(pin);	
-		} else {
-			printf("[%s:L%d] the pin:%d is invaild,please check it over!\n",
-				__func__, __LINE__, pin);
-			return -1;
+		int gpioPin;
+
+		if (!onBoard(pin)) {
+			if ((node = wiringPiFindNode(pin)) == NULL)
+				return LOW;
+			return node->digitalRead(node, pin);
 		}
+
+		if ((gpioPin = boardPinToGpio(pin)) < 0) {
+			badPin(__func__, pin);
+			return LOW;
+		}
+
+		if (wiringPiMode == WPI_MODE_GPIO_SYS) {
+			if (sysFds[gpioPin] == -1 || pread(sysFds[gpioPin], &c, 1, 0) != 1)
+				return LOW;
+			return (c == '0') ? LOW : HIGH;
+		}
+
+		return OrangePi_digitalRead(gpioPin);
 	}
+
   if ((pin & PI_GPIO_MASK) == 0)		// On-Board Pin
   {
     /**/ if (wiringPiMode == WPI_MODE_GPIO_SYS)	// Sys mode
@@ -1370,50 +1398,24 @@ void digitalWrite (int pin, int value)
 	struct wiringPiNodeStruct *node = wiringPiNodes;
 	int ret;
 	
-	if (ORANGEPI == version) {	
-		if (pin < GPIO_NUM) {
-			if (wiringPiMode == WPI_MODE_GPIO_SYS) {
-				if (wiringPiDebug)
-					printf("%d %s,%d invalid pin,please check it over.\n",pin,__func__, __LINE__);
-				if(pin == 0)
-					return;
-				if(syspin[pin] == -1)
-					return;
-				if (sysFds[pin] == -1) 
-					if (wiringPiDebug)
-						printf("pin %d sysFds -1.%s,%d\n", pin , __func__, __LINE__);
-				if (sysFds [pin] != -1) {
-					if (wiringPiDebug)
-						printf("pin %d :%d.%s,%d\n", pin ,sysFds[pin], __func__, __LINE__);
-					if (value == LOW)
-						ret = write(sysFds[pin], "0\n", 2);
-					else
-						ret = write (sysFds[pin], "1\n", 2);
-					if (ret < 0)
-						return;
-				}
-				return;
-			} 
-			else if (wiringPiMode == WPI_MODE_PINS)
-				pin = pinToGpio[pin];
-			else if (wiringPiMode == WPI_MODE_PHYS)
-				pin = physToGpio[pin];
-			else if (wiringPiMode == WPI_MODE_GPIO)
-				;
-			else 
-				return;
-				   
-			if(-1 == pin) {
-				printf("[%s:L%d] the pin:%d is invaild,please check it over!\n",
-					   	__func__,  __LINE__, pin);
-				return;
-			}
-			OrangePi_digitalWrite(pin, value);		
-		} else {
-			printf("[%s:L%d] the pin:%d is invaild,please check it over!\n",
-				__func__, __LINE__, pin);
+	if (ORANGEPI == version) {
+		int gpioPin;
+
+		if (!onBoard(pin)) {
+			if ((node = wiringPiFindNode(pin)) != NULL)
+				node->digitalWrite(node, pin, value);
 			return;
 		}
+
+		if ((gpioPin = boardPinToGpio(pin)) < 0) {
+			badPin(__func__, pin);
+			return;
+		}
+
+		if (wiringPiMode != WPI_MODE_GPIO_SYS)
+			OrangePi_digitalWrite(gpioPin, value);
+		else if (sysFds[gpioPin] != -1)
+			ret = write(sysFds[gpioPin], value == LOW ? "0\n" : "1\n", 2);
 		return;
 	}
 
@@ -1449,9 +1451,15 @@ void digitalWrite (int pin, int value)
  */
 void pwmWrite (int pin, int value)
 {
-	if (ORANGEPI == version) return;
   struct wiringPiNodeStruct *node = wiringPiNodes ;
-	
+
+	/* The pins of the board have no hardware PWM, see softPwm.h */
+	if (ORANGEPI == version) {
+		if (!onBoard(pin) && (node = wiringPiFindNode(pin)) != NULL)
+			node->pwmWrite(node, pin, value);
+		return;
+	}
+
   if ((pin & PI_GPIO_MASK) == 0)		// On-Board Pin
   {
     /**/ if (wiringPiMode == WPI_MODE_PINS)
@@ -1481,8 +1489,6 @@ void pwmWrite (int pin, int value)
 
 int analogRead (int pin)
 {
-	if (ORANGEPI == version) return -1;
-
   struct wiringPiNodeStruct *node = wiringPiNodes ;
 
   if ((node = wiringPiFindNode (pin)) == NULL)
@@ -1502,8 +1508,6 @@ int analogRead (int pin)
 
 void analogWrite (int pin, int value)
 {
-	if (ORANGEPI == version) return;
-
   struct wiringPiNodeStruct *node = wiringPiNodes ;
 
   if ((node = wiringPiFindNode (pin)) == NULL)
@@ -1550,12 +1554,24 @@ void pwmToneWrite (int pin, int freq)
 static int head2win[8]={11,12,13,15,16,18,22,7}; /*add for BananaPro by lemaker team*/
 void digitalWriteByte (int value)
 {
-	if (ORANGEPI == version) return;
-
   uint32_t pinSet = 0 ;
   uint32_t pinClr = 0 ;
   int mask = 1 ;
   int pin ;
+
+	/* The first 8 wiringPi pins, whatever the numbers of the mode are */
+	if (ORANGEPI == version) {
+		for (pin = 0; pin < 8; ++pin, mask <<= 1) {
+			int gpioPin = pinToGpio[pin];
+
+			if (wiringPiMode != WPI_MODE_GPIO_SYS)
+				OrangePi_digitalWrite(gpioPin, value & mask);
+			else if (sysFds[gpioPin] != -1 &&
+				 write(sysFds[gpioPin], (value & mask) ? "1\n" : "0\n", 2) < 0)
+				return;
+		}
+		return;
+	}
 
  /*add for BananaPro by LeMaker team*/
  	if(BPRVER == version)
@@ -1816,7 +1832,7 @@ int wiringPiSetup(void)
 	int   model, rev, mem, maker, overVolted;
 
 	/* Initialize the filedescriptor - table all to -1 */
-	memset(&sysFds, -1, sizeof(int) * 300);
+	memset(sysFds, -1, sizeof(sysFds));
 
 	if (getenv(ENV_DEBUG) != NULL)
 		wiringPiDebug = TRUE;
@@ -2002,6 +2018,29 @@ int wiringPiSetupSys (void)
     printf ("wiringPi: wiringPiSetupSys called\n") ;
 
   boardRev = piBoardRev () ;
+	memset(sysFds, -1, sizeof(sysFds));
+
+	if (ORANGEPI == boardRev) {
+		pinToGpio = pinToGpioOrangePi;
+		physToGpio = physToGpioOrangePi;
+		physToPin = physToPinOrangePi;
+
+		for (pin = 0; pin < GPIO_NUM; ++pin) {
+			char c;
+
+			sprintf(fName, "/sys/class/gpio/gpio%d/value", pin);
+			if ((sysFds[pin] = open(fName, O_RDWR)) == -1)
+				continue;
+			/* Without this, waitForInterrupt() returns at once */
+			if (pread(sysFds[pin], &c, 1, 0) != 1 && wiringPiDebug)
+				printf("wiringPi: cannot read %s\n", fName);
+		}
+
+		initialiseEpoch();
+		wiringPiMode = WPI_MODE_GPIO_SYS;
+		return 0;
+	}
+
   if (BPRVER == boardRev)   /*modify for BananaPro by LeMaker team*/
   {
 		pinToGpio =  pinToGpioR3 ;
