@@ -63,18 +63,13 @@ char *usage = "Usage: gpio -v\n"
               "       gpio -h\n"
               "       gpio [-g|-1] [-x extension:params] ...\n"
 //              "       gpio [-p] <read/write/wb> ...\n"   /*remove for BananaPro by LeMaker team*/
-              "       gpio <read/write/aread/awritewb/pwm/mode> ...\n"   /*modify for BananaPro by LeMaker team*/
+              "       gpio <read/write/toggle/aread/awrite/wb/mode> ...\n"
 	      "       gpio readall/reset\n"
 	      "       gpio unexportall/exports\n"
 	      "       gpio export/edge/unexport ...\n"
-//	      "       gpio wfi <pin> <mode>\n"                 /*remove for BananaPro by LeMaker team*/
-//	      "       gpio drive <group> <value>\n"           /*remove for BananaPro by LeMaker team*/
-	      "       gpio pwm-bal/pwm-ms \n"
-	      "       gpio pwmr <range> \n"
-	      "       gpio pwmc <divider> \n"
+	      "       gpio wfi <pin> <mode>\n"
 	      "       gpio load spi/i2c\n"
 	      "       gpio i2cd/i2cdetect\n"
-	      "       gpio usbp high/low\n"    
 //	      "       gpio gbr <channel>\n"                     /*remove for BananaPro by LeMaker team*/
 //	      "       gpio gbw <channel> <value>" ;	// No trailing newline needed here.      /*remove for BananaPro by LeMaker team*/
 			;
@@ -108,10 +103,8 @@ static int decodePin (const char *str)
 
 static void changeOwner (char *cmd, char *file)
 {
-	uid_t uid = getuid();
-	uid_t gid = getgid();
-
-	if (chown(file, uid, gid) != 0) {
+	/* The group stays: it may be the one that udev has set */
+	if (chown(file, getuid(), -1) != 0) {
 		if (errno == ENOENT)	// Warn that it's not there
 			fprintf(stderr, "%s: Warning: File not present: %s\n", cmd, file);
 		else {
@@ -189,7 +182,29 @@ static void doLoad(int argc, char *argv [])
 		_doLoadUsage (argv);
 
 	args1 [0] = args2 [0] = 0;
-	
+
+#ifdef CONFIG_ORANGEPI_I96
+	/* All drivers are part of the kernel, or udev has loaded them */
+	if (strcasecmp(argv [2], "spi") == 0) {
+		file1 = "/dev/spidev1.0";	/* Linux 3.10 */
+		file2 = "/dev/spidev0.0";
+	} else if (strcasecmp(argv [2], "i2c") == 0) {
+		file1 = "/dev/i2c-1";
+		file2 = "/dev/i2c-2";
+	} else
+		_doLoadUsage(argv);
+
+	if (access(file1, F_OK) != 0 && access(file2, F_OK) != 0) {
+		fprintf(stderr, "%s: There is no %s, is its driver in the kernel?\n", argv [0], file2);
+		exit(1);
+	}
+	if (access(file1, F_OK) == 0)
+		changeOwner(argv [0], file1);
+	if (access(file2, F_OK) == 0)
+		changeOwner(argv [0], file2);
+	return;
+#endif
+
 	if(ORANGEPI ==  piBoardRev()) {
 		if (strcasecmp(argv [2], "spi") == 0) {
 			module1 = "spidev";
@@ -312,7 +327,8 @@ static void doI2Cdetect (int argc, char *argv [])
 		    return ;
 		  }
 
-		  if (!moduleLoaded ("i2c_dev"))
+		  sprintf (command, "/dev/i2c-%d", port) ;
+		  if (stat (command, &statBuf) < 0 && !moduleLoaded ("i2c_dev"))
 		  {
 		    fprintf (stderr, "%s: The I2C kernel module(s) are not loaded.\n", argv [0]) ;
 		    return ;
@@ -398,6 +414,58 @@ static void doExports (int argc, char *argv [])
 
 
 /*
+ * gpioNumber:
+ *	The GPIO number from the command line. 0 is a valid one.
+ */
+
+static int gpioNumber (char *progName, char *arg)
+{
+	char *end;
+	long pin = strtol(arg, &end, 10);
+
+	if (end == arg || *end != 0 || pin < 0) {
+		fprintf(stderr, "%s: %s is not a GPIO number\n", progName, arg);
+		exit(1);
+	}
+
+	return (int)pin;
+}
+
+
+/*
+ * checkExported:
+ *	The kernel refuses a GPIO that does not exist or that a device uses.
+ */
+
+static void checkExported (char *progName, int pin)
+{
+	char fName[64];
+
+	sprintf(fName, "/sys/class/gpio/gpio%d", pin);
+	if (access(fName, F_OK) != 0) {
+		fprintf(stderr, "%s: Unable to export GPIO %d: it does not exist or SPI, I2C or a serial port uses it\n", progName, pin);
+		exit(1);
+	}
+}
+
+
+/*
+ * switchToGpio:
+ *	Linux 3.10 exports a GPIO without switching the function of its pin.
+ *	Later kernels do both, and refuse to export a pin that a device uses.
+ */
+
+static void switchToGpio (int pin, int mode)
+{
+#if defined (CONFIG_ORANGEPI_2G_IOT) || defined (CONFIG_ORANGEPI_I96)
+	wiringPiSetupGpio();
+	if (getAlt(pin) > 1)
+		pinMode(pin, mode);
+#endif
+}
+
+
+/*
  * doExport:
  *	gpio export pin mode
  *	This uses the /sys/class/gpio device interface.
@@ -415,13 +483,7 @@ void doExport (int argc, char *argv [])
 		exit (1);
 	}
 
-	pin = atoi(argv [2]);
-	
-	if (pin == 0) {
-		printf("%d is invalid pin,please check it over.\n",pin);
-		return ;
-	}
- 
+	pin = gpioNumber(argv [0], argv [2]);
 	mode = argv [3];
 
 	if ((fd = fopen ("/sys/class/gpio/export", "w")) == NULL) {
@@ -431,6 +493,7 @@ void doExport (int argc, char *argv [])
 
 	fprintf(fd, "%d\n", pin);
 	fclose(fd);
+	checkExported(argv [0], pin);
 
 	sprintf(fName, "/sys/class/gpio/gpio%d/direction", pin);
 	if ((fd = fopen(fName, "w")) == NULL) {
@@ -450,6 +513,7 @@ void doExport (int argc, char *argv [])
 	}
 
 	fclose (fd) ;
+	switchToGpio(pin, strncasecmp(mode, "out", 3) == 0 ? OUTPUT : INPUT);
 
 	/* Change ownership so the current user can actually use it! */
 
@@ -530,13 +594,9 @@ void doEdge(int argc, char *argv [])
 		exit (1);
 	}
 
-	pin  = atoi(argv [2]);
+	pin  = gpioNumber(argv [0], argv [2]);
 	mode = argv[3] ;
-	
-	if (pin==0) {
-		printf("%d is invalid pin,please check it over.\n", pin);
-		return;
-	}
+
 	/* Export the pin and set direction to input */
 	if ((fd = fopen("/sys/class/gpio/export", "w")) == NULL) {
 		fprintf (stderr, "%s: Unable to open GPIO export interface: %s\n", argv[0], strerror(errno));
@@ -545,6 +605,7 @@ void doEdge(int argc, char *argv [])
 
 	fprintf(fd, "%d\n", pin);
 	fclose(fd);
+	checkExported(argv [0], pin);
 
 	sprintf(fName, "/sys/class/gpio/gpio%d/direction", pin);
 	if ((fd = fopen(fName, "w")) == NULL) {
@@ -558,9 +619,14 @@ void doEdge(int argc, char *argv [])
 	fd = fopen(fName, "w");
 	fprintf(fd, "in\n");
 	fclose(fd);
+	switchToGpio(pin, INPUT);
 
 	sprintf(fName, "/sys/class/gpio/gpio%d/edge", pin);
 	if ((fd = fopen(fName, "w")) == NULL) {
+		if (access(fName, F_OK) != 0) {
+			fprintf(stderr, "%s: GPIO %d has no interrupt\n", argv[0], pin);
+			exit(1);
+		}
 		fprintf(stderr, "%s: Unable to open GPIO edge interface for pin %d: %s\n", 
 				argv[0], pin, strerror(errno));
 		exit(1);
@@ -611,13 +677,8 @@ void doUnexport(int argc, char *argv [])
 		exit (1);
 	}
 
-	pin = atoi(argv[2]);
-	
-	if (pin == 0) {
-		printf("%d is invalid pin,please check it over.\n", pin);
-		return;
-	}
-	
+	pin = gpioNumber(argv [0], argv [2]);
+
 	if ((fd = fopen("/sys/class/gpio/unexport", "w")) == NULL) {
 		fprintf(stderr, "%s: Unable to open GPIO export interface\n", argv [0]);
 		exit(1);
@@ -640,7 +701,12 @@ void doUnexportall (char *progName)
 	FILE *fd;
 	int pin;
 
-	for (pin = 1 ; pin < 400 ; ++pin) {
+	for (pin = 0 ; pin < 400 ; ++pin) {
+		char fName[64];
+
+		sprintf(fName, "/sys/class/gpio/gpio%d", pin);
+		if (access(fName, F_OK) != 0)
+			continue;
 		if ((fd = fopen("/sys/class/gpio/unexport", "w")) == NULL) {
 			fprintf (stderr, "%s: Unable to open GPIO export interface\n", progName);
 			exit (1);
@@ -689,6 +755,18 @@ static void doReset (char *progName)
     {
       if (wpiPinToGpio (pin) == -1)
 	continue ;
+
+// Leave SPI, I2C, UART ... alone
+
+      if (getAlt (pin) > 1)
+	continue ;
+
+#ifdef CONFIG_ORANGEPI_I96
+// The chip select of SPI is a GPIO with current kernels
+
+      if (wpiPinToGpio (pin) == 6 && access ("/dev/spidev0.0", F_OK) == 0)
+	continue ;
+#endif
 
       digitalWrite    (pin, LOW) ;
       pinMode         (pin, INPUT) ;
@@ -741,7 +819,7 @@ void doMode (int argc, char *argv [])
 #endif
 	else {
 		fprintf(stderr, 
-				"%s: Invalid mode: %s. Should be in/out/pwm/clock/up/down/tri\n", argv [1], mode);
+				"%s: Invalid mode: %s. Should be in or out\n", argv [1], mode);
 		exit (1);
 	}
 }
@@ -1342,10 +1420,6 @@ int main (int argc, char *argv [])
 #ifndef CONFIG_ORANGEPI
 	else if (strcasecmp(argv[1], "pwm") == 0) 
 		doPwm(argc, argv);
-	else if (strcasecmp(argv[1], "awrite") == 0) 
-		doAwrite(argc, argv);
-	else if (strcasecmp(argv[1], "aread") == 0) 
-		doAread(argc, argv);
 	else if (strcasecmp(argv [1], "pwm-bal") == 0) 
 		doPwmMode(PWM_MODE_BAL);
 	else if (strcasecmp(argv [1], "pwm-ms") == 0) 
@@ -1358,9 +1432,15 @@ int main (int argc, char *argv [])
 		doPwmTone(argc, argv);
 	else if (strcasecmp(argv [1], "usbp") == 0) 
 		doUsbP(argc, argv);
+#endif
 	else if (strcasecmp(argv[1], "wb") == 0)
 		doWriteByte(argc, argv);
-#endif	
+	else if (strcasecmp(argv[1], "wfi") == 0)
+		doWfi(argc, argv);
+	else if (strcasecmp(argv[1], "awrite") == 0)
+		doAwrite(argc, argv);
+	else if (strcasecmp(argv[1], "aread") == 0)
+		doAread(argc, argv);
 	else if (strcasecmp(argv[1], "readall") == 0) 
 		doReadall();
 	else if (strcasecmp(argv [1], "nreadall" ) == 0) 

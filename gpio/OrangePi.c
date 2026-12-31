@@ -409,16 +409,16 @@ void OrangePiReadAll(void)
 #elif CONFIG_ORANGEPI_2G_IOT
     printf (" +-----+-----+----------+------+---+-Orange Pi 2G-IOT+---+---+------+---------+-----+--+\n");
 #elif CONFIG_ORANGEPI_I96
-    printf (" +-----+-----+----------+------+---+-Orange Pi i96+---+---+------+---------+-----+--+\n");
+    printf (" +------+------+----------+------+--Orange Pi i96---+------+----------+------+------+\n");
 #endif
-    printf (" | BCM | wPi |   Name   | Mode | V | Physical | V | Mode | Name     | wPi | BCM |\n");
-    printf (" +-----+-----+----------+------+---+----++----+---+------+----------+-----+-----+\n");
+    printf (" | GPIO | wPi  |   Name   | Mode | V | Physical | V | Mode | Name     | wPi  | GPIO |\n");
+    printf (" +------+------+----------+------+---+----++----+---+------+----------+------+------+\n");
 
     for (pin = 1 ; pin <= GPIO_PHY_NUM; pin += 2)
         readallPhys(pin) ;
 
-    printf (" +-----+-----+----------+------+---+----++----+---+------+----------+-----+-----+\n");
-    printf (" | BCM | wPi |   Name   | Mode | V | Physical | V | Mode | Name     | wPi | BCM |\n");
+    printf (" +------+------+----------+------+---+----++----+---+------+----------+------+------+\n");
+    printf (" | GPIO | wPi  |   Name   | Mode | V | Physical | V | Mode | Name     | wPi  | GPIO |\n");
 #ifdef CONFIG_ORANGEPI_PC2
     printf (" +-----+-----+----------+------+---+-Orange Pi PC2+---+------+----------+-----+-----+\n");
 #elif CONFIG_ORANGEPI_H3
@@ -430,7 +430,7 @@ void OrangePiReadAll(void)
 #elif CONFIG_ORANGEPI_2G_IOT
     printf (" +-----+-----+----------+------+---+-Orange Pi 2G-IOT+---+------+----------+-----+-----+\n");
 #elif CONFIG_ORANGEPI_I96
-    printf (" +-----+-----+----------+------+---+-Orange Pi i96+---+------+----------+-----+-----+\n");
+    printf (" +------+------+----------+------+--Orange Pi i96---+------+----------+------+------+\n");
 #endif
 }
 
