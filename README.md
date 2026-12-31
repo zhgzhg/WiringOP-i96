@@ -1,63 +1,82 @@
-   WiringPi for OrangePi i96 is not included [official OrangePi Repo](https://github.com/OrangePiLibra/WiringPi) at the moment. I committed [the code](https://github.com/JYKeith123/WiringPi/commit/8200c4bc32b7dd52496b5d33df1b25311b771924) for OrangePi i96 I got from [official debian image](http://www.orangepi.org/downloadresources/orangepii96/orangepii96_75fdb65e681d4439f14e4531.html). but still didn't work.
+# WiringOP for the Orange Pi i96
 
-   The purpose of this Repo is for me to make basic GPIO functionality works at least. I'm very new to using WringPi and am not guarantee code stability. Use at your own risk.
+WiringPi for the Orange Pi i96 (RDA8810PL): the C library, the device library and the `gpio` tool. It works with Linux 3.10 of the vendor's images and with Linux 6.18 of the [Legendary image](https://github.com/zhgzhg/Legendary-OrangePi-i96).
 
-### How to build and install
+## Build and install
 
 ```sh
-$ ./build clean
-$ ./build OrangePi_i96
-$ ./build OrangePi_i96 install
+sudo apt install gcc make
+sudo ./build clean
+sudo ./build OrangePi_i96
+gpio readall
 ```
 
-### Resouces and facts
-1. pin numbering
-there are 3 pin numbering data in WiringPi/OrangePi.c.
+`sudo ./build uninstall` removes it. Link own programs with `-lwiringPi`, and with `-lwiringPiDev` for the device library.
 
-| variable name | what I understand |
-| ------ | ------ |
-| physToGPIO- | physical pin number from board to SoC GPIO numbering (this is called BCM for raspberypi. this could be changed by manufacturer). You can access GPIO from filesystem /sys/class/gpio/ with this pin number. I tested [physToGpioOrangePi](https://github.com/JYKeith123/WiringPi/commit/8200c4bc32b7dd52496b5d33df1b25311b771924) for i96 from debian image seems correct.|
-| pinToGPIO- | WiringPi numbering to SoC GPIO numbering |
-| physToPin | Physical pin number to WiringPi numbering. you can change this. Gorden who made WiringPi explained what he intended about numbering for raspberry pi in [this link](http://wiringpi.com/pins/)  |
+## Pins
 
+All signals have 2.8 V. Do not connect 3.3 V or 5 V outputs to them. Pins 1 and 2 are at the end of the header next to the micro USB port.
 
-2. I have only one i96 and tested GPIO with SoC GPIO number via shell like below.
-```sh
-$ echo "out" > /sys/class/gpio/gpio3/direction
-$ echo "0" > /sys/class/gpio/gpio3/value
-$ echo "1" > /sys/class/gpio/gpio3/value
-```
-I tested simple blinking LED with GPIO and found working GPIOs. I'm not sure if all i96s are same with my one i96.
-![Alt text](http://drive.google.com/uc?export=view&id=1hhYOHaDVrTkZ2CvuBzIEt1kpB1yy0er5)
+"wPi" is the default number in programs and in `gpio`. `gpio -g` and `wiringPiSetupGpio()` take the GPIO number, `gpio -1` and `wiringPiSetupPhys()` the pin number.
 
-green colored is working GPIO.
-red colored is always High.
-light red colored is also always High but week LED light.
-(I don't know why this happen. I checked voltage and it's equivalant voltage with red colored (output volatage of GPIO : 2.9v, resistor : 270¥Ø))
-No color is GPIO not working except power source and ground.
+| wPi | GPIO | Function | Pin | Pin | Function | GPIO | wPi |
+|----:|-----:|----------|----:|:----|----------|:-----|:----|
+|    |     | GND | 1 | 2 | GND | | |
+| 29 | 40 (B8) | UART2 CTS | 3 | 4 | power button | | |
+| 26 | 104 (C8) | UART2 TX | 5 | 6 | reset | | |
+| 27 | 103 (C7) | UART2 RX | 7 | 8 | SPI2 CLK | 2 (A2) | 12 |
+| 28 | 41 (B9) | UART2 RTS | 9 | 10 | SPI2 DI | 4 (A4) | 14 |
+| 20 | 14 (A14) | UART1 TX | 11 | 12 | SPI2 CS | 6 (A6) | 15 |
+| 21 | 102 (C6) | UART1 RX | 13 | 14 | SPI2 DO | 3 (A3) | 13 |
+| 10 | 0 (A0) | I2C2 SCL | 15 | 16 | I2S LRCK | 10 (A10) | 17 |
+| 11 | 1 (A1) | I2C2 SDA | 17 | 18 | I2S BCK | 9 (A9) | 16 |
+| 24 | 38 (B6) | I2C3 SCL | 19 | 20 | I2S DO | 13 (A13) | 19 |
+| 25 | 39 (B7) | I2C3 SDA | 21 | 22 | I2S DI | 11 (A11) | 18 |
+| 0 | 15 (A15) | GPIO | 23 | 24 | GPIO | 20 (A20) | 1 |
+| 2 | 56 (B24) | GPIO | 25 | 26 | GPIO | 66 (D2) | 3 |
+| 23 | 67 (D3) | GPIO | 27 | 28 | GPIO | 22 (A22) | 22 |
+| 4 | 30 (A30) | GPIO | 29 | 30 | GPIO | 29 (A29) | 5 |
+| 6 | 28 (A28) | GPIO | 31 | 32 | GPIO | 27 (A27) | 7 |
+| 8 | 26 (A26) | GPIO | 33 | 34 | GPIO | 25 (A25) | 9 |
+|    |     | 2.8 V | 35 | 36 | not connected | | |
+|    |     | 5 V | 37 | 38 | not connected | | |
+|    |     | GND | 39 | 40 | GND | | |
 
-3. On 90 page of [this chip datasheet](https://www.raspberrypi.org/documentation/hardware/raspberrypi/bcm2835/BCM2835-ARM-Peripherals.pdf) for raspberry pi, you can see physical addresses to access GPIO. And 45 page of [RDA8810PL datasheet](https://www.google.co.kr/url?sa=t&rct=j&q=&esrc=s&source=web&cd=3&ved=0ahUKEwitiPriuoLaAhXClpQKHcHTBhcQFgg3MAI&url=https%3A%2F%2Fgithub.com%2Faib%2Fopi2g-utils%2Ffiles%2F1232725%2F386cd004-3df5-48aa-9567-2f111779377e.pdf&usg=AOvVaw2hhhEKrpX5m27F4evme8kS) is for 2G IoT and i96 which is quite different with raspberry pi SoC.
-So specific codes for OrangePi are written in wringPi/OrangePi.c.
-I found some information from [the uncommited code before](https://github.com/JYKeith123/WiringPi/commit/8200c4bc32b7dd52496b5d33df1b25311b771924). 
-- 2G IoT and i96 has 4 Group of GPIO. A, B, C, D.
-- Group C is special (differenct memory address and access point). I think this is for alternative functionality because RDA8810 seems doesn't support ALT mode for GPIO basically unlike raspberry pi.
-Group C has differenct access point from path /sys/devices/platform/rda-gpioc/, but it doesn't work.
-- each group has 32 GPIO.
+- **Pins 11 and 13 belong to the Bluetooth chip.** The chip drives pin 13, so never make it an output. With pin 23 at 1, the serial port cannot send to the chip, so Bluetooth stops.
+- `pinMode()` switches a pin to GPIO, also when SPI, I2C or a serial port uses it. That device then does not work until the next start. `gpio readall` shows the pins of such devices as `ALT0`.
+- Pins 24 and 28 to 34 have a power supply of their own. Without it they always read 0. Both kernels switch it on at the start.
 
-| group | Soc GPIO number | memory address (see 45 page of [this](https://www.google.co.kr/url?sa=t&rct=j&q=&esrc=s&source=web&cd=3&ved=0ahUKEwitiPriuoLaAhXClpQKHcHTBhcQFgg3MAI&url=https%3A%2F%2Fgithub.com%2Faib%2Fopi2g-utils%2Ffiles%2F1232725%2F386cd004-3df5-48aa-9567-2f111779377e.pdf&usg=AOvVaw2hhhEKrpX5m27F4evme8kS))|
-| ------ | ------ | ------ |
-|A | 0~31 | 0x20930000 |
-|B | 32~63 | 0x20931000 |
-|C | 64~95 | 0x11A08000 |
-|D | 96~127 | 0x20932000 |
+## What works
 
-- You can control GPIO of each group via memory address above.
-- It seems that pwm, clk, pad are not supported.
+| | |
+|---|---|
+| Read, write, `digitalWriteByte()` | all 30 GPIO pins, 0.25 microseconds for one write |
+| `wiringPiISR()`, `gpio wfi` | Pins 26 and 27 have interrupts. Pins 8, 10, 12, 14, 15, 17, 19 and 21 have them too, if SPI and I2C are not in use. The library reads all other pins every millisecond and misses shorter pulses. |
+| Soft PWM, soft tone | on all GPIO pins |
+| SPI | `wiringPiSPISetup(0, speed)` with Linux 6.18, on `/dev/spidev0.0`. With Linux 3.10 the library opens `/dev/spidev1.0`, but in a test no signal reached the pins. |
+| I2C | `wiringPiI2CSetup()` uses I2C2 (pins 15 and 17), `/dev/i2c-1`. I2C3 (pins 19 and 21) is `/dev/i2c-2`, for `wiringPiI2CSetupInterface()`. With Linux 3.10, `gpio i2cdetect` lists 30 to 37 and 50 to 5f even if nothing is connected. |
+| Devices on SPI, I2C or GPIO | as with the original library, for example `sr595Setup()` or `mcp23017Setup()` |
 
+The chip has no hardware PWM, clock output, analog input or pull resistor control on these pins.
 
+Access to the pins needs root. `gpio` is installed with the necessary rights. Programs without them can use `gpio export` and `wiringPiSetupSys()`. Linux 6.18 does not export pins that SPI, I2C or a serial port uses.
 
-original wiringPi README
-===============
+## Registers
+
+| Bank | GPIO numbers | Registers | Function of the pins (1 = GPIO) |
+|------|--------------|-----------|------------------|
+| A | 0 to 31 | 0x20930000 | 0x11A0900C |
+| B | 32 to 63 | 0x20931000 | 0x11A09010 |
+| D | 64 to 95 | 0x20932000 | 0x11A09014 |
+| C | 96 to 127 | 0x11A08000 | 0x11A09008 |
+
+The registers of a bank: 0x00 direction (1 = input), 0x04 make output, 0x08 make input, 0x0C level, 0x10 set to 1, 0x14 set to 0.
+
+## History
+
+The code for the i96 comes from the vendor's Debian image. [JYKeith123](https://github.com/JYKeith123/WiringPi) made the first pins work and wrote down how the numbers and registers fit together.
+
+## README of the original WiringPi
 
 Please note that the official way to get wiringPi is via git from
 git.drogon.net and not GitHub.
