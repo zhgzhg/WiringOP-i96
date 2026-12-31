@@ -229,8 +229,14 @@ int wiringPiI2CSetup (const int devId)
    device = "/dev/i2c-1" ;
   else if (rev == 3)
     device = "/dev/i2c-0"; // guenter fuer orange pi device = "/dev/i2c-2";
+#ifdef CONFIG_ORANGEPI_I96
+// I2C2 on pins 15 and 17. Bus 0 is not on the header, bus 2 is on 19 and 21
+  else
+    device = "/dev/i2c-1" ;
+#else
 else
 	device = "/dev/i2c-3" ;
+#endif
 
   return wiringPiI2CSetupInterface (device, devId) ;
 }

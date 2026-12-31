@@ -38,8 +38,13 @@
 // The SPI bus parameters
 //	Variables as they need to be passed as pointers later on
 
+#ifdef CONFIG_ORANGEPI_I96
+const static char       *spiDev0  = "/dev/spidev1.0" ;
+const static char       *spiDev1  = "/dev/spidev1.1" ;
+#else
 const static char       *spiDev0  = "/dev/spidev0.0" ;
 const static char       *spiDev1  = "/dev/spidev0.1" ;
+#endif
 const static uint8_t     spiMode  = 0 ;
 const static uint8_t     spiBPW   = 8 ;
 const static uint16_t    spiDelay = 0 ;
@@ -75,6 +80,11 @@ int wiringPiSPIDataRW (int channel, unsigned char *data, int len)
 
   channel &= 1 ;
 
+// The kernel refuses a transfer when a field that it knows, but this
+//	program does not, has a random value
+
+  memset (&spi, 0, sizeof (spi)) ;
+
   spi.tx_buf        = (unsigned long)data ;
   spi.rx_buf        = (unsigned long)data ;
   spi.len           = len ;
@@ -98,7 +108,13 @@ int wiringPiSPISetup (int channel, int speed)
 
   channel &= 1 ;
 
-  if ((fd = open (channel == 0 ? spiDev0 : spiDev1, O_RDWR)) < 0)
+  fd = open (channel == 0 ? spiDev0 : spiDev1, O_RDWR) ;
+#ifdef CONFIG_ORANGEPI_I96
+// Bus 1 with Linux 3.10, bus 0 with later kernels
+  if (fd < 0)
+    fd = open (channel == 0 ? "/dev/spidev0.0" : "/dev/spidev0.1", O_RDWR) ;
+#endif
+  if (fd < 0)
     return wiringPiFailure (WPI_ALMOST, "Unable to open SPI device: %s\n", strerror (errno)) ;
 
   spiSpeeds [channel] = speed ;
